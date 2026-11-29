@@ -22,14 +22,17 @@ public class TranslateEntry extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        if (!getIntent().getBooleanExtra(AGAIN, false)) {
+            // Remember where the text came from; the second pass starts from our own app
+            android.net.Uri ref = getReferrer();
+            getIntent().putExtra(ECONOMIST, ref != null && "com.economist.lamarr".equals(ref.getHost()));
+        }
         if (ParagraphService.connected()) {
             if (!getIntent().getBooleanExtra(AGAIN, false)) {
                 // Running already: usually reads at once. The first read after the service
                 // started can come back empty (seen on the Nova3): retry for a second, then
                 // step aside like a fresh start. Text from any other app goes straight through.
-                android.net.Uri ref = getReferrer();
-                boolean economist = ref != null && "com.economist.lamarr".equals(ref.getHost());
-                if (!economist) { ParagraphService.refresh(); forward(); return; }
+                if (!getIntent().getBooleanExtra(ECONOMIST, false)) { ParagraphService.refresh(); forward(); return; }
                 long soon = System.currentTimeMillis() + 1000;
                 new Thread(() -> {
                     boolean ok;
@@ -74,6 +77,7 @@ public class TranslateEntry extends Activity {
 
     static final String REREAD = "io.github.taitungsun.dictbridge.REREAD";
     static final String AGAIN = "io.github.taitungsun.dictbridge.AGAIN";
+    static final String ECONOMIST = "io.github.taitungsun.dictbridge.ECONOMIST";
 
     private static void nap() {
         try { Thread.sleep(STEP_MS); } catch (InterruptedException ignored) { }
@@ -102,16 +106,37 @@ public class TranslateEntry extends Activity {
 
     /**
      * Adds ParagraphService to the enabled accessibility services. Needs WRITE_SECURE_SETTINGS,
-     * granted once over adb. Returns true if it was switched on now.
+     * granted once over adb. Returns true if it was switched on (or restarted) now.
      */
     static boolean ensure(Context c) {
-        if (enabled(c)) return false;
+        boolean listed = enabled(c);
+        if (listed && ParagraphService.connected()) return false;
         if (c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
                 != PackageManager.PERMISSION_GRANTED) return false;
         try {
             String on = Settings.Secure.getString(c.getContentResolver(),
                     Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            String list = (on == null || on.isEmpty() || on.equals("null")) ? SERVICE : on + ":" + SERVICE;
+            StringBuilder others = new StringBuilder();
+            if (on != null && !on.equals("null")) {
+                for (String s : on.split(":")) {
+                    if (s.isEmpty() || s.equals(SERVICE)
+                            || s.equals("io.github.taitungsun.dictbridge/io.github.taitungsun.dictbridge.ParagraphService")) continue;
+                    if (others.length() > 0) others.append(':');
+                    others.append(s);
+                }
+            }
+            // When Boox force-stops the app, Android drops the service from the list and marks
+            // it as crashed; a crashed service is not bound again until it is on the list and
+            // then leaves it once. So: on, off, on.
+            String list = others.length() == 0 ? SERVICE : others + ":" + SERVICE;
+            if (!listed) {
+                Settings.Secure.putString(c.getContentResolver(),
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, list);
+                try { Thread.sleep(300); } catch (InterruptedException ignored) { }
+            }
+            Settings.Secure.putString(c.getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, others.toString());
+            try { Thread.sleep(300); } catch (InterruptedException ignored) { }
             Settings.Secure.putString(c.getContentResolver(),
                     Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, list);
             Settings.Secure.putInt(c.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);

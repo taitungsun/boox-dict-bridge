@@ -45,7 +45,7 @@ public class TranslateActivity extends Activity {
     private static final int BATCH_PARAS = 12, BATCH_CHARS = 2500, CACHE_MAX = 800;
     private static final String WAITING = "翻譯中…", FAILED = "翻譯失敗，點這裡再試一次";
     private static final int EN_SP = 18, ZH_SP = 22, GRAY = Color.rgb(0x77, 0x77, 0x77),
-            INK = Color.rgb(0x33, 0x33, 0x33), LINE = Color.rgb(0xBB, 0xBB, 0xBB);
+            INK = Color.rgb(0x33, 0x33, 0x33);
 
     private LinearLayout en, list;          // top: original, bottom: translation
     private ScrollView enScroll, zhScroll;
@@ -72,19 +72,30 @@ public class TranslateActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(Color.WHITE);
 
-        // Header: back (the Page has no Back key) and text size
+        // Header: back (the Page has no Back key) and text size. The arrow sits where The
+        // Economist puts its own: a 24dp icon, 19dp from the left edge, centered 38dp from the top.
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(16), dp(2), dp(20), dp(2));
-        TextView back = label("‹  返回文章", 18, Color.BLACK);
-        back.setPadding(dp(16), dp(14), dp(16), dp(14));
+        bar.setPadding(0, 0, dp(19), 0);
+        LinearLayout back = new LinearLayout(this);
+        back.setOrientation(LinearLayout.HORIZONTAL);
+        back.setGravity(Gravity.CENTER_VERTICAL);
+        back.setPadding(dp(19), dp(12), dp(16), dp(12));
+        android.widget.ImageView arrow = new android.widget.ImageView(this);
+        arrow.setImageResource(R.drawable.ic_back);
+        back.addView(arrow, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        TextView backText = label("返回文章", 18, Color.BLACK);
+        backText.setPadding(dp(10), 0, 0, 0);
+        back.addView(backText);
         back.setOnClickListener(v -> finish());
-        bar.addView(back, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(back, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.MATCH_PARENT));
+        bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         bar.addView(sizeButton("A−", -0.1f));
         bar.addView(sizeButton("A+", +0.1f));
-        page.addView(bar);
-        page.addView(rule(0));
+        // No rule under the header, as in The Economist
+        page.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(76)));
 
         enScroll = new ScrollView(this);
         en = column();
@@ -142,12 +153,24 @@ public class TranslateActivity extends Activity {
             }, 200);
             return;
         }
+        // From the article but its paragraph couldn't be read: one word goes to the dictionary,
+        // more words are translated as selected, with a note saying so.
+        boolean partial = r == null && in.getBooleanExtra(TranslateEntry.ECONOMIST, false);
+        if (partial && sel.trim().matches("[\\p{L}'’-]+")) {
+            Log.i("DictBridge", "paragraph not readable; one word -> dictionary");
+            startActivity(new Intent(Intent.ACTION_DEFINE).setClass(this, BridgeActivity.class)
+                    .putExtra(Intent.EXTRA_TEXT, sel.trim()));
+            finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
         List<String> first = new ArrayList<>();
         if (r != null) for (String w : r.selected()) first.addAll(split(w));
         if (first.isEmpty()) first = split(sel);
         Log.i("DictBridge", "selection " + sel.length() + " chars -> " + first.size()
                 + " paragraph(s)" + (r != null ? " (widened)" : ""));
         if (first.isEmpty()) { finish(); return; }
+        if (partial) note = "無法讀取整段，只翻譯選取的文字";
 
         SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
         key = p.getString("key", "").trim();
@@ -160,7 +183,16 @@ public class TranslateActivity extends Activity {
             return;
         }
         add(first);
+        if (note != null) {
+            TextView t = label(note, 13, GRAY);
+            t.setPadding(0, dp(4), 0, 0);
+            en.addView(t);
+            note = null;
+            fitTop(0);
+        }
     }
+
+    private String note;
 
     /** Append paragraphs to both panes and translate them (cached ones show at once). */
     private void add(List<String> ps) {
@@ -337,16 +369,6 @@ public class TranslateActivity extends Activity {
         return l;
     }
 
-    /** A thin line; inset > 0 indents it from both sides. */
-    private View rule(int inset) {
-        View v = new View(this);
-        v.setBackgroundColor(inset > 0 ? LINE : Color.BLACK);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
-        lp.leftMargin = lp.rightMargin = inset;
-        v.setLayoutParams(lp);
-        return v;
-    }
 
     /** Tapping a paragraph in one pane scrolls the other pane to its partner. */
     private void link(View from, View to, ScrollView target) {

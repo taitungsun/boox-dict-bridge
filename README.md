@@ -8,7 +8,7 @@ Tested on a Boox Nova3 (Android 10), Page (Android 11), Go 10.3 (Android 12) and
 
 ## Install
 
-Download `dict-bridge-v1.4.4.apk` from Releases and install it.
+Download `dict-bridge-v1.4.5.apk` from Releases and install it.
 
 Boox freezes new apps, and a frozen app does nothing. It also freezes them again at every reboot. To stop that, open the Apps tab, tap the snowflake icon at the top, and switch off freezing for "Dict Bridge".
 
