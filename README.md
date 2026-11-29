@@ -20,7 +20,7 @@ You can also unfreeze it over adb, but Boox will freeze it again at the next reb
 
 1. Open "Dict Bridge" (its settings screen is in Chinese), paste your Gemini API key into the key field and tap the button below it to save.
 2. Turn on "Dict Bridge paragraphs" in Settings > Accessibility. It reads text only in the Economist app and only at the moment you tap Translate, so Translate can show the whole paragraph instead of just the selected words.
-3. Optional, over adb. The Boox NaviBall switch turns other accessibility services off. With this permission, the app switches its service back on by itself:
+3. Optional, over adb. Boox switches the paragraph service off when it stops apps before the tablet goes to sleep, and the NaviBall switch turns it off as well. With this permission, the app switches it back on by itself:
 
        adb shell pm grant io.github.taitungsun.dictbridge android.permission.WRITE_SECURE_SETTINGS
 
@@ -28,9 +28,13 @@ The first time Translate runs, the app downloads a book-style Chinese font (Noto
 
 ## Use
 
+A short video shows how it works: https://www.youtube.com/shorts/LrYe8ZtkAkA
+
 Long-press a word in an Economist article and tap Translate. The screen shows the paragraph on top and its translation below. Tap the back button at the top left to return to the article. A− and A+ change the text size. A paragraph that was translated before shows up at once.
 
-If the paragraph service has just been switched back on, the first Translate shows a short loading message and the screen flashes once before the paragraph appears.
+After the tablet wakes from sleep, the first Translate can take a few seconds: Boox stopped the app before sleep, so it switches its paragraph service back on first. The screen shows a short loading message and flashes once before the paragraph appears.
+
+If the paragraph still can't be read, a single selected word opens the dictionary popup instead. A longer selection is translated as it is, with a short note under it.
 
 Define under the ⋮ menu shows the small dictionary popup.
 
@@ -40,7 +44,7 @@ Translate sends the paragraph, together with the translation instructions and th
 
 ## Build
 
-Needs JDK 17 and the Android SDK (platform 36, build-tools 36.0.0). There's no Gradle; `build.sh` calls javac, d8, aapt2 and apksigner directly and writes `build/dict-bridge.apk`.
+Needs JDK 17 or newer and the Android SDK (platform 36, build-tools 36.0.0). There's no Gradle; `build.sh` calls javac, d8, aapt2 and apksigner directly and writes `build/dict-bridge.apk`. It also runs in Git Bash on Windows.
 
 ## License
 
