@@ -60,7 +60,6 @@ public class TranslateActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        scale = getSharedPreferences(PREFS, MODE_PRIVATE).getFloat("scale", 1f);
         // Book-style Chinese serif (Boox has no Ming/Song font): downloaded once, sans until then
         File f = FontFetcher.file(this);
         try { if (f.isFile()) zhFace = Typeface.createFromFile(f); } catch (RuntimeException ignored) { }
@@ -97,24 +96,102 @@ public class TranslateActivity extends Activity {
         // No rule under the header, as in The Economist
         page.addView(bar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(76)));
 
-        enScroll = new ScrollView(this);
+        enScroll = new PagedScroll(this);
         en = column();
         enScroll.addView(en);
-        page.addView(label2("原文", dp(18)));
-        page.addView(enScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        page.addView(divider());
-        page.addView(label2("中文翻譯", 0));
-        zhScroll = new ScrollView(this);
+        enLabel = label2("原文");
+        zhLabel = label2("中文翻譯");
+        rule = divider();
+        zhScroll = new PagedScroll(this);
+        // The page-turn keys turn the column last touched; the translation until then
+        ((PagedScroll) enScroll).onTouch = () -> { active = (PagedScroll) enScroll; markActive(); };
+        ((PagedScroll) zhScroll).onTouch = () -> { active = (PagedScroll) zhScroll; markActive(); };
+        markActive();
         list = column();
         zhScroll.addView(list);
-        page.addView(zhScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        // The original pane takes what it needs, up to 40% of the screen; the translation gets the rest
-        page.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fitTop(b - t));
+        body = new LinearLayout(this);
+        page.addView(body, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        arrange();
+        // Portrait: the original pane takes what it needs, up to 40% of the screen
+        body.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fitTop(b - t));
+        body.getViewTreeObserver().addOnGlobalLayoutListener(this::alignFirstLines);
 
         setContentView(page);
         show(getIntent());
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        arrange();
+    }
+
+    private LinearLayout body, enCol, zhCol;
+    private TextView enLabel, zhLabel;
+    private View rule;
+    private Boolean wideNow;
+
+    /** Portrait: original above, translation below. Landscape: original left, translation right. */
+    private void arrange() {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        boolean wide = m.widthPixels > m.heightPixels;
+        if (wideNow != null && wideNow == wide) return;
+        boolean first = wideNow == null;
+        wideNow = wide;
+        // Column dot: landscape = outer corners (original bottom-left, translation bottom-right);
+        // portrait = bottom-right of each column
+        ((PagedScroll) enScroll).dotLeft = wide;
+        enScroll.invalidate();
+        loadScale();
+        for (View v : new View[] {enLabel, enScroll, rule, zhLabel, zhScroll, enCol, zhCol})
+            if (v != null && v.getParent() != null) ((android.view.ViewGroup) v.getParent()).removeView(v);
+        body.removeAllViews();
+        int match = LinearLayout.LayoutParams.MATCH_PARENT;
+        if (wide) {
+            body.setOrientation(LinearLayout.HORIZONTAL);
+            enCol = new LinearLayout(this);
+            enCol.setOrientation(LinearLayout.VERTICAL);
+            zhCol = new LinearLayout(this);
+            zhCol.setOrientation(LinearLayout.VERTICAL);
+            // No pane labels in landscape: left and right speak for themselves, and the
+            // short screen needs every line
+            pad(en, 40, 24, topPad());
+            pad(list, 24, 40, topPad());
+            enCol.addView(enScroll, new LinearLayout.LayoutParams(match, 0, 1f));
+            zhCol.addView(zhScroll, new LinearLayout.LayoutParams(match, 0, 1f));
+            body.addView(enCol, new LinearLayout.LayoutParams(0, match, 1f));
+            // A thin vertical line between the columns, shorter than the page
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(1), match);
+            lp.topMargin = dp(48);
+            lp.bottomMargin = dp(48);
+            rule.setLayoutParams(lp);
+            body.addView(rule);
+            body.addView(zhCol, new LinearLayout.LayoutParams(0, match, 1f));
+        } else {
+            body.setOrientation(LinearLayout.VERTICAL);
+            enCol = zhCol = null;
+            pad(enLabel, 40, 40, dp(18));
+            pad(zhLabel, 40, 40, 0);
+            pad(en, 40, 40, topPad());
+            pad(list, 40, 40, topPad());
+            body.addView(enLabel);
+            body.addView(enScroll, new LinearLayout.LayoutParams(match,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(64), dp(1));
+            lp.gravity = Gravity.CENTER_HORIZONTAL;
+            lp.topMargin = dp(10);
+            lp.bottomMargin = dp(4);
+            rule.setLayoutParams(lp);
+            body.addView(rule);
+            body.addView(zhLabel);
+            body.addView(zhScroll, new LinearLayout.LayoutParams(match, 0, 1f));
+            pageHeight = 0; // measured again on the next layout
+        }
+        if (!first) applyScale();
+    }
+
+    private void pad(View v, int left, int right, int top) {
+        v.setPadding(dp(left), top, dp(right), v.getPaddingBottom());
     }
 
     @Override
@@ -124,8 +201,19 @@ public class TranslateActivity extends Activity {
         show(intent);
     }
 
+    private PagedScroll active;
+
+    /** A small dot shows which column the page-turn keys will turn. */
+    private void markActive() {
+        PagedScroll on = active != null ? active : (PagedScroll) zhScroll;
+        ((PagedScroll) enScroll).setMarked(on == enScroll);
+        ((PagedScroll) zhScroll).setMarked(on == zhScroll);
+    }
+
     private void show(Intent in) {
         generation++;
+        active = null; // new text: keys turn the translation again
+        markActive();
         list.removeAllViews();
         en.removeAllViews();
         enViews.clear();
@@ -205,8 +293,6 @@ public class TranslateActivity extends Activity {
             zhViews.add(z);
             en.addView(e);
             list.addView(z);
-            link(e, z, zhScroll);
-            link(z, e, enScroll);
         }
         fitTop(0);
         // Fill from the cache, translate the rest in batches
@@ -254,7 +340,8 @@ public class TranslateActivity extends Activity {
                     TextView z = zhViews.get(i);
                     if (res != null) {
                         setZh(i, res.get(j));
-                        link(z, enViews.get(i), enScroll);
+                        z.setOnClickListener(null); // drop the retry handler
+                        z.setClickable(false);
                     } else {
                         zhText.set(i, null);
                         z.setTypeface(Typeface.DEFAULT);
@@ -303,19 +390,167 @@ public class TranslateActivity extends Activity {
         t.setBackground(box());
         t.setOnClickListener(v -> {
             scale = Math.max(0.8f, Math.min(1.6f, Math.round((scale + step) * 10) / 10f));
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putFloat("scale", scale).apply();
-            for (TextView e : enViews) { e.setTextSize(EN_SP * scale); indent(e, e.getText().toString(), 1.5f); }
-            for (int i = 0; i < zhViews.size(); i++) {
-                zhViews.get(i).setTextSize(ZH_SP * scale);
-                if (zhText.get(i) != null) setZh(i, zhText.get(i));
-            }
-            fitTop(0);
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putFloat(scaleKey(), scale).apply();
+            applyScale();
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = dp(8);
         t.setLayoutParams(lp);
         return t;
+    }
+
+    /** Portrait and landscape each keep their own text size; landscape starts from the portrait one. */
+    private String scaleKey() { return Boolean.TRUE.equals(wideNow) ? "scale_wide" : "scale"; }
+
+    private void loadScale() {
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        scale = p.getFloat(scaleKey(), p.getFloat("scale", 1f));
+    }
+
+    private void applyScale() {
+        for (TextView e : enViews) { e.setTextSize(EN_SP * scale); indent(e, e.getText().toString(), 1.5f); }
+        for (int i = 0; i < zhViews.size(); i++) {
+            zhViews.get(i).setTextSize(ZH_SP * scale);
+            if (zhText.get(i) != null) setZh(i, zhText.get(i));
+        }
+        fitTop(0);
+    }
+
+    /**
+     * Landscape: line up the first lines of the two columns. The Chinese serif sits lower than
+     * the English one, so the column whose first baseline is higher gets extra top padding.
+     */
+    private void alignFirstLines() {
+        int base = topPad(), enTop = base, zhTop = base;
+        if (Boolean.TRUE.equals(wideNow) && !enViews.isEmpty() && !zhViews.isEmpty()) {
+            TextView e = enViews.get(0), z = zhViews.get(0);
+            if (e.getLayout() == null || z.getLayout() == null) return;
+            int eb = e.getTop() - en.getPaddingTop() + e.getExtendedPaddingTop() + e.getLayout().getLineBaseline(0);
+            int zb = z.getTop() - list.getPaddingTop() + z.getExtendedPaddingTop() + z.getLayout().getLineBaseline(0);
+            if (eb < zb) enTop += zb - eb; else zhTop += eb - zb;
+        }
+        if (en.getPaddingTop() != enTop)
+            en.setPadding(en.getPaddingLeft(), enTop, en.getPaddingRight(), en.getPaddingBottom());
+        if (list.getPaddingTop() != zhTop)
+            list.setPadding(list.getPaddingLeft(), zhTop, list.getPaddingRight(), list.getPaddingBottom());
+    }
+
+    /** Space above the text: a little more in landscape, where no pane label sits above it. */
+    private int topPad() { return dp(Boolean.TRUE.equals(wideNow) ? 16 : 8); }
+
+    /** Page-turn keys turn the last touched column by one screen (the Page's buttons send one of these). */
+    @Override
+    public boolean onKeyDown(int code, android.view.KeyEvent ev) {
+        int dir = pageDir(code);
+        if (dir == 0) return super.onKeyDown(code, ev);
+        (active != null ? active : (PagedScroll) zhScroll).page(dir);
+        return true;
+    }
+
+    @Override
+    public boolean onKeyUp(int code, android.view.KeyEvent ev) {
+        return pageDir(code) != 0 || super.onKeyUp(code, ev); // no volume popup
+    }
+
+    private static int pageDir(int code) {
+        switch (code) {
+            case android.view.KeyEvent.KEYCODE_PAGE_DOWN: case android.view.KeyEvent.KEYCODE_VOLUME_DOWN:
+            case android.view.KeyEvent.KEYCODE_DPAD_DOWN: case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
+                return 1;
+            case android.view.KeyEvent.KEYCODE_PAGE_UP: case android.view.KeyEvent.KEYCODE_VOLUME_UP:
+            case android.view.KeyEvent.KEYCODE_DPAD_UP: case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
+                return -1;
+            default: return 0;
+        }
+    }
+
+    /**
+     * A pane that moves a whole screen at a time (e-ink): a swipe up or down turns one page,
+     * keeping the last line of the old page at the top. Taps still reach the text.
+     */
+    static class PagedScroll extends ScrollView {
+        private float downY;
+        private boolean swiping;
+        private final int slop;
+        Runnable onTouch;
+        private boolean marked;
+        boolean dotLeft;
+        private final android.graphics.Paint dot = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+        void setMarked(boolean on) {
+            if (marked == on) return;
+            marked = on;
+            invalidate();
+        }
+
+        /**
+         * The dot sits in a bottom corner (left or right), in the margin where no text goes, the
+         * same height in both columns, and stays put while scrolling.
+         */
+        @Override
+        protected void dispatchDraw(android.graphics.Canvas c) {
+            super.dispatchDraw(c);
+            if (!marked || getChildCount() == 0) return;
+            View col = getChildAt(0);
+            float d = getResources().getDisplayMetrics().density;
+            float x = dotLeft ? col.getPaddingLeft() / 2f : getWidth() - col.getPaddingRight() / 2f;
+            float y = getHeight() - 16 * d;
+            dot.setColor(Color.BLACK);
+            c.drawCircle(getScrollX() + x, getScrollY() + y, 3 * d, dot);
+        }
+
+        PagedScroll(android.content.Context c) {
+            super(c);
+            slop = android.view.ViewConfiguration.get(c).getScaledTouchSlop();
+            setVerticalScrollBarEnabled(false);
+            setOverScrollMode(OVER_SCROLL_NEVER);
+        }
+
+        void page(int dir) {
+            int view = getHeight() - getPaddingTop() - getPaddingBottom();
+            int overlap = lineHeight();
+            int y = getScrollY() + dir * Math.max(view - overlap, view / 2);
+            int max = getChildCount() == 0 ? 0 : Math.max(0, getChildAt(0).getHeight() - view);
+            scrollTo(0, Math.max(0, Math.min(max, y)));
+        }
+
+        private int lineHeight() {
+            if (getChildCount() > 0 && getChildAt(0) instanceof android.view.ViewGroup) {
+                android.view.ViewGroup col = (android.view.ViewGroup) getChildAt(0);
+                for (int i = 0; i < col.getChildCount(); i++)
+                    if (col.getChildAt(i) instanceof TextView) return ((TextView) col.getChildAt(i)).getLineHeight();
+            }
+            return 0;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(android.view.MotionEvent e) {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                downY = e.getY();
+                swiping = false;
+                if (onTouch != null) onTouch.run();
+            }
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE
+                    && Math.abs(e.getY() - downY) > slop) swiping = true;
+            return swiping;
+        }
+
+        @Override
+        public boolean onTouchEvent(android.view.MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    downY = e.getY();
+                    if (onTouch != null) onTouch.run();
+                    return true;
+                case android.view.MotionEvent.ACTION_UP:
+                    float dy = e.getY() - downY;
+                    if (Math.abs(dy) > slop) page(dy < 0 ? 1 : -1);
+                    swiping = false;
+                    return true;
+                default: return true; // follow nothing while the finger moves
+            }
+        }
     }
 
     private android.graphics.drawable.GradientDrawable box() {
@@ -330,35 +565,35 @@ public class TranslateActivity extends Activity {
 
     private void fitTop(int h) {
         if (h > 0) pageHeight = h;
-        if (pageHeight == 0) return;
-        en.measure(View.MeasureSpec.makeMeasureSpec(enScroll.getWidth() > 0 ? enScroll.getWidth()
+        if (pageHeight == 0 || Boolean.TRUE.equals(wideNow)) return;
+        en.measure(View.MeasureSpec.makeMeasureSpec(body.getWidth() > 0 ? body.getWidth()
                         : getResources().getDisplayMetrics().widthPixels, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         int want = Math.min(en.getMeasuredHeight(), (int) (pageHeight * 0.4f));
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) enScroll.getLayoutParams();
-        if (lp.height != want) {
-            lp.height = want;
-            enScroll.post(() -> enScroll.setLayoutParams(lp));
+        if (lp.height != want || lp.weight != 0) {
+            // Posted, so read the params again then: a rotation may have replaced them meanwhile
+            enScroll.post(() -> {
+                if (Boolean.TRUE.equals(wideNow)) return;
+                LinearLayout.LayoutParams cur = (LinearLayout.LayoutParams) enScroll.getLayoutParams();
+                cur.height = want;
+                cur.weight = 0;
+                enScroll.setLayoutParams(cur);
+            });
         }
     }
 
-    /** A short centered line between the original and the translation, like a section break in a book. */
+    /** The line between the original and the translation (shape set in arrange()). */
     private View divider() {
         View v = new View(this);
         v.setBackgroundColor(GRAY);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(64), dp(1));
-        lp.gravity = Gravity.CENTER_HORIZONTAL;
-        lp.topMargin = dp(10);
-        lp.bottomMargin = dp(4);
-        v.setLayoutParams(lp);
         return v;
     }
 
-    /** Small gray pane label, aligned with the text column. */
-    private TextView label2(String name, int top) {
+    /** Small gray pane label, aligned with the text column (padding set in arrange()). */
+    private TextView label2(String name) {
         TextView t = label(name, 13, GRAY);
         t.setLetterSpacing(0.2f);
-        t.setPadding(dp(40), top, dp(40), 0);
         return t;
     }
 
@@ -369,13 +604,6 @@ public class TranslateActivity extends Activity {
         return l;
     }
 
-
-    /** Tapping a paragraph in one pane scrolls the other pane to its partner. */
-    private void link(View from, View to, ScrollView target) {
-        from.setOnClickListener(v -> {
-            if (paras.size() > 1) target.smoothScrollTo(0, Math.max(0, to.getTop() - dp(4)));
-        });
-    }
 
     private TextView enPara(String s0) {
         TextView t = label("", 0, INK);
