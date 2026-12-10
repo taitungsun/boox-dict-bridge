@@ -24,7 +24,7 @@ public class ParagraphService extends AccessibilityService {
     private static volatile List<Block> visible = new ArrayList<>();
     private static volatile long stamp;
     private static volatile ParagraphService instance;
-    private static final String ECONOMIST = "com.economist.lamarr";
+    static final String ECONOMIST = "com.economist.lamarr";
 
     @Override
     protected void onServiceConnected() { instance = this; }
@@ -39,6 +39,12 @@ public class ParagraphService extends AccessibilityService {
     public void onInterrupt() { }
 
     static boolean connected() { return instance != null; }
+
+    /** Drop a service reference Android no longer serves (listed as crashed). */
+    static void forget() { instance = null; }
+
+    @Override
+    public boolean onUnbind(android.content.Intent i) { instance = null; return super.onUnbind(i); }
 
     /**
      * Snapshot the Economist window under our invisible TranslateEntry window. Text in any
@@ -75,15 +81,8 @@ public class ParagraphService extends AccessibilityService {
         for (int i = 0; i < n.getChildCount(); i++) collect(n.getChild(i), out);
     }
 
-    /** Where a selection sits among the blocks on screen: paras[from..to] inclusive. */
-    static final class Range {
-        final List<String> paras; final int from, to;
-        Range(List<String> paras, int from, int to) { this.paras = paras; this.from = from; this.to = to; }
-        List<String> selected() { return new ArrayList<>(paras.subList(from, to + 1)); }
-    }
-
     /** The selection widened to the whole paragraph(s), or null if they can't be found. */
-    static Range widen(String selection) {
+    static List<String> widen(String selection) {
         if (System.currentTimeMillis() - stamp > 60 * 1000) return null;
         String sel = norm(selection);
         if (sel.isEmpty()) return null;
@@ -96,7 +95,7 @@ public class ParagraphService extends AccessibilityService {
             Block b = blocks.get(i);
             if (b.selStart >= 0 && b.selEnd > b.selStart && b.selEnd <= b.text.length()
                     && norm(b.text.substring(b.selStart, b.selEnd)).equals(sel)) {
-                return new Range(paras, i, i);
+                return paras.subList(i, i + 1);
             }
         }
         // 2. The shortest block containing the selection (skips containers holding everything)
@@ -104,7 +103,7 @@ public class ParagraphService extends AccessibilityService {
         for (int i = 0; i < paras.size(); i++) {
             if (norm(paras.get(i)).contains(sel) && (best < 0 || paras.get(i).length() < paras.get(best).length())) best = i;
         }
-        if (best >= 0) return new Range(paras, best, best);
+        if (best >= 0) return paras.subList(best, best + 1);
         // 3. Selection across paragraphs: from the block holding its start to the one holding its end
         String head = sel.substring(0, Math.min(40, sel.length()));
         String tail = sel.substring(Math.max(0, sel.length() - 40));
@@ -115,7 +114,7 @@ public class ParagraphService extends AccessibilityService {
             if (a >= 0 && p.contains(tail)) { b = i; break; }
         }
         if (a < 0 || b < 0) return null;
-        return new Range(paras, a, b);
+        return paras.subList(a, b + 1);
     }
 
     private static String norm(String s) { return s.replaceAll("\\s+", " ").trim(); }

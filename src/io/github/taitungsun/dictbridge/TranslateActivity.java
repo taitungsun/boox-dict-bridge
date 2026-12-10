@@ -41,7 +41,8 @@ import java.util.Locale;
  */
 public class TranslateActivity extends Activity {
     static final String PREFS = "gemini";
-    static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
+    // Fixed models: busy errors on the light one fall back to the bigger one once
+    static final String DEFAULT_MODEL = "gemini-3.5-flash-lite", FALLBACK_MODEL = "gemini-3.8-flash";
     private static final int BATCH_PARAS = 12, BATCH_CHARS = 2500, CACHE_MAX = 800;
     private static final String WAITING = "翻譯中…", FAILED = "翻譯失敗，點這裡再試一次";
     private static final int EN_SP = 18, ZH_SP = 22, GRAY = Color.rgb(0x77, 0x77, 0x77),
@@ -51,7 +52,7 @@ public class TranslateActivity extends Activity {
     private ScrollView enScroll, zhScroll;
     private final List<TextView> enViews = new ArrayList<>(), zhViews = new ArrayList<>();
     private final List<String> paras = new ArrayList<>();
-    private String key, model;
+    private String key;
     private float scale = 1f;
     private Typeface zhFace = Typeface.DEFAULT;
     private final List<String> zhText = new ArrayList<>(); // null = status message, not body text
@@ -103,10 +104,6 @@ public class TranslateActivity extends Activity {
         zhLabel = label2("中文翻譯");
         rule = divider();
         zhScroll = new PagedScroll(this);
-        // The page-turn keys turn the column last touched; the translation until then
-        ((PagedScroll) enScroll).onTouch = () -> { active = (PagedScroll) enScroll; markActive(); };
-        ((PagedScroll) zhScroll).onTouch = () -> { active = (PagedScroll) zhScroll; markActive(); };
-        markActive();
         list = column();
         zhScroll.addView(list);
         body = new LinearLayout(this);
@@ -138,10 +135,6 @@ public class TranslateActivity extends Activity {
         if (wideNow != null && wideNow == wide) return;
         boolean first = wideNow == null;
         wideNow = wide;
-        // Column dot: landscape = outer corners (original bottom-left, translation bottom-right);
-        // portrait = bottom-right of each column
-        ((PagedScroll) enScroll).dotLeft = wide;
-        enScroll.invalidate();
         loadScale();
         for (View v : new View[] {enLabel, enScroll, rule, zhLabel, zhScroll, enCol, zhCol})
             if (v != null && v.getParent() != null) ((android.view.ViewGroup) v.getParent()).removeView(v);
@@ -201,19 +194,8 @@ public class TranslateActivity extends Activity {
         show(intent);
     }
 
-    private PagedScroll active;
-
-    /** A small dot shows which column the page-turn keys will turn. */
-    private void markActive() {
-        PagedScroll on = active != null ? active : (PagedScroll) zhScroll;
-        ((PagedScroll) enScroll).setMarked(on == enScroll);
-        ((PagedScroll) zhScroll).setMarked(on == zhScroll);
-    }
-
     private void show(Intent in) {
         generation++;
-        active = null; // new text: keys turn the translation again
-        markActive();
         list.removeAllViews();
         en.removeAllViews();
         enViews.clear();
@@ -221,10 +203,9 @@ public class TranslateActivity extends Activity {
         zhText.clear();
         paras.clear();
         CharSequence text = in.getCharSequenceExtra(Intent.EXTRA_TEXT);
-        if (text == null) text = in.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT);
         String sel = text == null ? "" : text.toString();
         // Widen the selected words to the whole paragraph(s) when the accessibility service is on
-        ParagraphService.Range r = ParagraphService.widen(sel);
+        List<String> r = ParagraphService.widen(sel);
         if (r == null && in.getBooleanExtra(TranslateEntry.REREAD, false)) {
             // The reader was just switched on: Android hands it the article only after Economist
             // has had focus once. Step aside, give Economist focus for a moment, then retry.
@@ -253,16 +234,14 @@ public class TranslateActivity extends Activity {
             return;
         }
         List<String> first = new ArrayList<>();
-        if (r != null) for (String w : r.selected()) first.addAll(split(w));
+        if (r != null) for (String w : r) first.addAll(split(w));
         if (first.isEmpty()) first = split(sel);
         Log.i("DictBridge", "selection " + sel.length() + " chars -> " + first.size()
                 + " paragraph(s)" + (r != null ? " (widened)" : ""));
         if (first.isEmpty()) { finish(); return; }
-        if (partial) note = "無法讀取整段，只翻譯選取的文字";
 
         SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
         key = p.getString("key", "").trim();
-        model = DEFAULT_MODEL; // fixed; busy errors fall back to FALLBACK_MODEL
         if (key.isEmpty()) {
             for (String s0 : first) en.addView(enPara(s0));
             TextView t = zhPara("還沒有設定 Gemini API 金鑰。請點這裡開啟「Dict Bridge」填入金鑰。");
@@ -271,16 +250,13 @@ public class TranslateActivity extends Activity {
             return;
         }
         add(first);
-        if (note != null) {
-            TextView t = label(note, 13, GRAY);
+        if (partial) {
+            TextView t = label("無法讀取整段，只翻譯選取的文字", 13, GRAY);
             t.setPadding(0, dp(4), 0, 0);
             en.addView(t);
-            note = null;
             fitTop(0);
         }
     }
-
-    private String note;
 
     /** Append paragraphs to both panes and translate them (cached ones show at once). */
     private void add(List<String> ps) {
@@ -321,7 +297,7 @@ public class TranslateActivity extends Activity {
         for (int i : idx) part.add(paras.get(i));
         new Thread(() -> {
             List<String> out;
-            try { out = gemini(part, key, model); } catch (Exception e) { out = null; }
+            try { out = gemini(part, key); } catch (Exception e) { out = null; }
             // A wrong paragraph count: fall back to one request per paragraph
             if ((out == null || out.size() != part.size()) && part.size() > 1) {
                 runOnUiThread(() -> {
@@ -439,32 +415,6 @@ public class TranslateActivity extends Activity {
     /** Space above the text: a little more in landscape, where no pane label sits above it. */
     private int topPad() { return dp(Boolean.TRUE.equals(wideNow) ? 16 : 8); }
 
-    /** Page-turn keys turn the last touched column by one screen (the Page's buttons send one of these). */
-    @Override
-    public boolean onKeyDown(int code, android.view.KeyEvent ev) {
-        int dir = pageDir(code);
-        if (dir == 0) return super.onKeyDown(code, ev);
-        (active != null ? active : (PagedScroll) zhScroll).page(dir);
-        return true;
-    }
-
-    @Override
-    public boolean onKeyUp(int code, android.view.KeyEvent ev) {
-        return pageDir(code) != 0 || super.onKeyUp(code, ev); // no volume popup
-    }
-
-    private static int pageDir(int code) {
-        switch (code) {
-            case android.view.KeyEvent.KEYCODE_PAGE_DOWN: case android.view.KeyEvent.KEYCODE_VOLUME_DOWN:
-            case android.view.KeyEvent.KEYCODE_DPAD_DOWN: case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
-                return 1;
-            case android.view.KeyEvent.KEYCODE_PAGE_UP: case android.view.KeyEvent.KEYCODE_VOLUME_UP:
-            case android.view.KeyEvent.KEYCODE_DPAD_UP: case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
-                return -1;
-            default: return 0;
-        }
-    }
-
     /**
      * A pane that moves a whole screen at a time (e-ink): a swipe up or down turns one page,
      * keeping the last line of the old page at the top. Taps still reach the text.
@@ -473,32 +423,6 @@ public class TranslateActivity extends Activity {
         private float downY;
         private boolean swiping;
         private final int slop;
-        Runnable onTouch;
-        private boolean marked;
-        boolean dotLeft;
-        private final android.graphics.Paint dot = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-
-        void setMarked(boolean on) {
-            if (marked == on) return;
-            marked = on;
-            invalidate();
-        }
-
-        /**
-         * The dot sits in a bottom corner (left or right), in the margin where no text goes, the
-         * same height in both columns, and stays put while scrolling.
-         */
-        @Override
-        protected void dispatchDraw(android.graphics.Canvas c) {
-            super.dispatchDraw(c);
-            if (!marked || getChildCount() == 0) return;
-            View col = getChildAt(0);
-            float d = getResources().getDisplayMetrics().density;
-            float x = dotLeft ? col.getPaddingLeft() / 2f : getWidth() - col.getPaddingRight() / 2f;
-            float y = getHeight() - 16 * d;
-            dot.setColor(Color.BLACK);
-            c.drawCircle(getScrollX() + x, getScrollY() + y, 3 * d, dot);
-        }
 
         PagedScroll(android.content.Context c) {
             super(c);
@@ -529,7 +453,6 @@ public class TranslateActivity extends Activity {
             if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
                 downY = e.getY();
                 swiping = false;
-                if (onTouch != null) onTouch.run();
             }
             if (e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE
                     && Math.abs(e.getY() - downY) > slop) swiping = true;
@@ -541,7 +464,6 @@ public class TranslateActivity extends Activity {
             switch (e.getActionMasked()) {
                 case android.view.MotionEvent.ACTION_DOWN:
                     downY = e.getY();
-                    if (onTouch != null) onTouch.run();
                     return true;
                 case android.view.MotionEvent.ACTION_UP:
                     float dy = e.getY() - downY;
@@ -648,17 +570,12 @@ public class TranslateActivity extends Activity {
         t.setText(sp);
     }
 
-    private volatile String lastError;
-
-    static final String FALLBACK_MODEL = "gemini-3.8-flash";
     private volatile int lastCode;
 
     /** Retries busy/rate-limit errors (429/500/503), then tries the lighter model once more. */
-    private List<String> gemini(List<String> paras, String key, String model) throws Exception {
-        String[] models = model.equals(FALLBACK_MODEL)
-                ? new String[] {model} : new String[] {model, FALLBACK_MODEL};
+    private List<String> gemini(List<String> paras, String key) throws Exception {
         long[] waits = {0, 3000, 8000};
-        for (String m : models) {
+        for (String m : new String[] {DEFAULT_MODEL, FALLBACK_MODEL}) {
             for (long w : waits) {
                 if (w > 0) Thread.sleep(w);
                 lastCode = 0;
@@ -708,11 +625,7 @@ public class TranslateActivity extends Activity {
             Log.i("DictBridge", "HTTP " + code + " after " + (System.currentTimeMillis() - t0) + " ms");
             String resp = read(code < 400 ? c.getInputStream() : c.getErrorStream());
             if (code != 200) {
-                String msg = "HTTP " + code;
-                try { msg += " " + new JSONObject(resp).getJSONObject("error").optString("message"); }
-                catch (Exception ignored) { }
                 Log.w("DictBridge", resp);
-                lastError = msg.length() > 160 ? msg.substring(0, 160) + "…" : msg;
                 return null;
             }
             String txt = new JSONObject(resp).getJSONArray("candidates").getJSONObject(0)
@@ -721,11 +634,9 @@ public class TranslateActivity extends Activity {
             JSONArray arr = new JSONArray(txt);
             List<String> out = new ArrayList<>();
             for (int i = 0; i < arr.length(); i++) out.add(arr.getString(i).trim());
-            lastError = out.size() == paras.size() ? null : "段落數不符";
             return out;
         } catch (Exception e) {
             Log.w("DictBridge", "request failed", e);
-            lastError = e.getClass().getSimpleName();
             throw e;
         } finally {
             c.disconnect();

@@ -17,7 +17,6 @@ public class BridgeActivity extends Activity {
         super.onCreate(savedInstanceState);
         Intent in = getIntent();
         CharSequence text = in.getCharSequenceExtra(Intent.EXTRA_TEXT);
-        if (text == null) text = in.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT);
         if (text != null) {
             openPopup(text.toString().trim());
         }

@@ -27,7 +27,7 @@ final class FontFetcher {
 
     static File file(Context c) { return new File(c.getExternalFilesDir(null), NAME); }
 
-    /** Starts the download in the background if the font is missing; calls done(true) when ready. */
+    /** Starts the download in the background if the font is missing; calls done when ready. */
     static void ensure(Context c, Runnable done) {
         File f = file(c);
         if (f.isFile() || running) return;

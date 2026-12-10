@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
@@ -23,11 +22,6 @@ import android.widget.TextView;
 public class StatusActivity extends Activity {
     private static final int GRAY = Color.rgb(0x66, 0x66, 0x66);
     private LinearLayout page;
-
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-    }
 
     @Override
     protected void onResume() {
@@ -87,7 +81,7 @@ public class StatusActivity extends Activity {
         TextView saved = hint("已儲存。");
         saved.setVisibility(View.GONE);
         k.addView(button("儲存", v -> {
-            p.edit().putString("key", key.getText().toString().trim()).remove("model").apply();
+            p.edit().putString("key", key.getText().toString().trim()).apply();
             saved.setVisibility(View.VISIBLE);
         }));
         k.addView(saved);

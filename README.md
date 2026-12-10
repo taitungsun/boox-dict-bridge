@@ -8,7 +8,7 @@ Tested on a Boox Nova3 (Android 10), Page (Android 11), Go 10.3 (Android 12) and
 
 ## Install
 
-Download `dict-bridge-v1.4.6.apk` from Releases and install it.
+Download `dict-bridge-v1.4.7.apk` from Releases and install it.
 
 Boox freezes new apps, and a frozen app does nothing. It also freezes them again at every reboot. To stop that, open the Apps tab, tap the snowflake icon at the top, and switch off freezing for "Dict Bridge".
 
@@ -32,7 +32,7 @@ A short video shows how it works: https://www.youtube.com/shorts/LrYe8ZtkAkA
 
 Long-press a word in an Economist article and tap Translate. The screen shows the paragraph on top and its translation below. With the tablet held sideways, the paragraph is on the left and the translation on the right. Tap the back button at the top left to return to the article. A− and A+ change the text size; upright and sideways each keep their own size. A paragraph that was translated before shows up at once.
 
-Swipe up or down in either column to turn a whole page. The page-turn buttons turn the column you last touched, or the translation if you haven't touched either. A small dot marks the column the page-turn buttons will turn.
+Swipe up or down in either column to turn a whole page.
 
 After the tablet wakes from sleep, the first Translate can take a few seconds: Boox stopped the app before sleep, so it switches its paragraph service back on first. The screen shows a short loading message and flashes once before the paragraph appears.
 

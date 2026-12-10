@@ -25,26 +25,24 @@ public class TranslateEntry extends Activity {
         if (!getIntent().getBooleanExtra(AGAIN, false)) {
             // Remember where the text came from; the second pass starts from our own app
             android.net.Uri ref = getReferrer();
-            getIntent().putExtra(ECONOMIST, ref != null && "com.economist.lamarr".equals(ref.getHost()));
+            getIntent().putExtra(ECONOMIST, ref != null && ParagraphService.ECONOMIST.equals(ref.getHost()));
         }
         if (ParagraphService.connected()) {
             if (!getIntent().getBooleanExtra(AGAIN, false)) {
-                // Running already: usually reads at once. The first read after the service
-                // started can come back empty (seen on the Nova3): retry for a second, then
-                // step aside like a fresh start. Text from any other app goes straight through.
+                // Running already: usually reads at once. Retry for a second (the first read
+                // after a start can be empty), then restart it. Other apps go straight through.
                 if (!getIntent().getBooleanExtra(ECONOMIST, false)) { ParagraphService.refresh(); forward(); return; }
                 long soon = System.currentTimeMillis() + 1000;
                 new Thread(() -> {
                     boolean ok;
                     while (!(ok = ParagraphService.refresh()) && System.currentTimeMillis() < soon) nap();
                     boolean read = ok;
-                    runOnUiThread(() -> {
-                        if (!read) {
-                            Log.i("DictBridge", "article not readable yet; stepping aside");
-                            getIntent().putExtra(REREAD, true);
-                        }
-                        forward();
-                    });
+                    if (read) { runOnUiThread(this::forward); return; }
+                    // Android may have marked the service as crashed (Boox froze or stopped
+                    // the app) while this process still holds it: restart it for real.
+                    Log.i("DictBridge", "article not readable; restarting the reader");
+                    ParagraphService.forget();
+                    runOnUiThread(this::restart);
                 }).start();
                 return;
             }
@@ -56,6 +54,11 @@ public class TranslateEntry extends Activity {
             }).start();
             return;
         }
+        restart();
+    }
+
+    /** Turns the reader on (or restarts it), waits for it, then steps aside once (REREAD). */
+    private void restart() {
         boolean turnedOn = ensure(this);
         Log.i("DictBridge", "service not connected; re-enabled=" + turnedOn);
         // Enabled but not bound yet (e.g. right after an update): wait for it as well
